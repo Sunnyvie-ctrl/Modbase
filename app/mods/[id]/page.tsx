@@ -1,14 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getGameById, getModById, getMods } from "@/lib/modbase";
+import { ModActions } from "@/components/mod-actions";
+import { getGameById, getModById } from "@/lib/modbase";
 
-export const dynamicParams = false;
-
-export async function generateStaticParams() {
-  const mods = await getMods();
-  return mods.map((mod) => ({ id: String(mod.id) }));
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
@@ -74,6 +70,8 @@ export default async function ModDetailPage({
           </p>
         </div>
       </article>
+
+      <ModActions mod={mod} gameSlug={game?.slug} />
     </main>
   );
 }
