@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getGames, getMods } from "@/lib/modbase";
 
+export const dynamic = "force-dynamic"
+
 export default async function HomePage() {
   const [games, mods] = await Promise.all([getGames(), getMods()]);
   const recentMods = mods.slice(0, 4);

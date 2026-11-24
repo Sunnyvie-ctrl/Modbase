@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getGames, getMods } from "@/lib/modbase";
 
+export const dynamic = "force-dynamic"
+
 export const metadata: Metadata = {
   title: "Supported Games",
   description: "Browse all PC games supported on ModBase.",
