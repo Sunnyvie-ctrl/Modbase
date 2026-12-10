@@ -1,113 +1,84 @@
-import { NextResponse } from "next/server";
-import { deleteMod, getModById, updateMod } from "@/lib/modbase";
+import { revalidatePath } from "next/cache";
+import type { NextRequest } from "next/server";
+import { jsonError, readJson, serverError } from "@/lib/http";
+import {
+  deleteMod,
+  getGameById,
+  getModById,
+  parseId,
+  updateMod,
+} from "@/lib/modbase";
+import { validateUpdateModInput } from "@/lib/validate";
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const mod = await getModById(id);
+type Context = RouteContext<"/api/mods/[id]">;
 
-  if (!mod) {
-    return NextResponse.json({ error: "Mod not found." }, { status: 404 });
+export async function GET(_request: NextRequest, ctx: Context) {
+  const id = parseId((await ctx.params).id);
+  if (id === null) {
+    return jsonError(400, "The id must be a positive whole number");
   }
 
-  return NextResponse.json({ mod });
-}
-
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-
-  let body: unknown;
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400 }
-    );
+    const mod = await getModById(id);
+    if (!mod) return jsonError(404, "Mod not found");
+    return Response.json({ mod });
+  } catch (err) {
+    return serverError(err);
   }
-
-  if (typeof body !== "object" || body === null) {
-    return NextResponse.json(
-      { error: "Request body must be a JSON object." },
-      { status: 400 }
-    );
-  }
-
-  const { title, description, version, downloadUrl } = body as Record<
-    string,
-    unknown
-  >;
-
-  if (
-    title !== undefined &&
-    (typeof title !== "string" || title.trim().length < 2)
-  ) {
-    return NextResponse.json(
-      { error: "Title must be at least 2 characters." },
-      { status: 400 }
-    );
-  }
-
-  if (
-    description !== undefined &&
-    (typeof description !== "string" || description.trim().length < 5)
-  ) {
-    return NextResponse.json(
-      { error: "Description must be at least 5 characters." },
-      { status: 400 }
-    );
-  }
-
-  if (
-    version !== undefined &&
-    (typeof version !== "string" || version.trim().length === 0)
-  ) {
-    return NextResponse.json(
-      { error: "Version cannot be empty." },
-      { status: 400 }
-    );
-  }
-
-  if (
-    downloadUrl !== undefined &&
-    (typeof downloadUrl !== "string" ||
-      !/^https?:\/\/.+/.test(downloadUrl.trim()))
-  ) {
-    return NextResponse.json(
-      { error: "Download URL must start with http:// or https://." },
-      { status: 400 }
-    );
-  }
-
-  const updated = await updateMod(id, {
-    title,
-    description,
-    version,
-    downloadUrl,
-  });
-
-  if (!updated) {
-    return NextResponse.json({ error: "Mod not found." }, { status: 404 });
-  }
-
-  return NextResponse.json({ mod: updated });
 }
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const deleted = await deleteMod(id);
-
-  if (!deleted) {
-    return NextResponse.json({ error: "Mod not found." }, { status: 404 });
+export async function PATCH(request: NextRequest, ctx: Context) {
+  const id = parseId((await ctx.params).id);
+  if (id === null) {
+    return jsonError(400, "The id must be a positive whole number");
   }
 
-  return NextResponse.json({ deleted: true });
+  const parsed = await readJson(request);
+  if (!parsed.ok) return parsed.response;
+
+  const result = validateUpdateModInput(parsed.body);
+  if (!result.ok) {
+    return jsonError(422, "Invalid mod update", result.fields);
+  }
+
+  try {
+    const mod = await updateMod(id, result.data);
+    if (!mod) return jsonError(404, "Mod not found");
+
+    const parentGame = await getGameById(mod.gameId);
+    revalidatePath("/");
+    if (parentGame) {
+      revalidatePath(`/games/${parentGame.slug}`);
+    }
+
+    return Response.json({ mod });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+export async function DELETE(_request: NextRequest, ctx: Context) {
+  const id = parseId((await ctx.params).id);
+  if (id === null) {
+    return jsonError(400, "The id must be a positive whole number");
+  }
+
+  try {
+    const existing = await getModById(id);
+    if (!existing) return jsonError(404, "Mod not found");
+
+    const deleted = await deleteMod(id);
+    if (!deleted) return jsonError(404, "Mod not found");
+
+    const parentGame = await getGameById(existing.gameId);
+    revalidatePath("/");
+    revalidatePath("/games");
+    if (parentGame) {
+      revalidatePath(`/games/${parentGame.slug}`);
+    }
+
+    return new Response(null, { status: 204 });
+  } catch (err) {
+    return serverError(err);
+  }
 }

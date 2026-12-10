@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GameModBrowser } from "@/components/game-mod-browser";
-import { getGameBySlug, getModsByGameId } from "@/lib/modbase";
+import { getGameBySlug, getGames, getModsByGameId } from "@/lib/modbase";
 
-export const dynamic = "force-dynamic";
+export const dynamicParams = false;
+
+export async function generateStaticParams() {
+  const games = await getGames();
+  return games.map((game) => ({ slug: game.slug }));
+}
 
 export async function generateMetadata({
   params,

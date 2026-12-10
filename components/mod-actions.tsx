@@ -12,6 +12,8 @@ export function ModActions({
   gameSlug?: string;
 }) {
   const router = useRouter();
+  const [downloads, setDownloads] = useState(mod.downloads);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [version, setVersion] = useState(mod.version);
   const [downloadUrl, setDownloadUrl] = useState(mod.downloadUrl);
@@ -19,6 +21,28 @@ export function ModActions({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleDownload() {
+    setIsDownloading(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/mods/${mod.id}/download`, {
+        method: "POST",
+      });
+      const data: { downloads?: number; error?: string } =
+        await response.json();
+      if (!response.ok || data.downloads === undefined) {
+        throw new Error(data.error ?? "Failed to record download.");
+      }
+      setDownloads(data.downloads);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unexpected error recording download."
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  }
 
   async function handleUpdate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -57,13 +81,14 @@ export function ModActions({
         method: "DELETE",
       });
 
-      const data: { deleted?: boolean; error?: string } = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to delete mod.");
+      if (response.status === 204) {
+        router.push(gameSlug ? `/games/${gameSlug}` : "/games");
+        router.refresh();
+        return;
       }
 
-      router.push(gameSlug ? `/games/${gameSlug}` : "/games");
-      router.refresh();
+      const data: { error?: string } = await response.json();
+      throw new Error(data.error ?? "Failed to delete mod.");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unexpected error deleting mod."
@@ -75,8 +100,21 @@ export function ModActions({
   return (
     <section className="mt-6 rounded border p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-lg font-semibold">Manage Mod</h2>
-        <div className="flex gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Manage Mod</h2>
+          <p className="text-xs text-zinc-500">
+            Tracked downloads: {downloads}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={isDownloading || isSaving || isDeleting}
+            className="rounded border px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:hover:bg-zinc-900"
+          >
+            {isDownloading ? "Recording..." : "Download Mod"}
+          </button>
           <button
             type="button"
             onClick={() => {

@@ -1,103 +1,60 @@
-import { NextResponse } from "next/server";
-import { createMod, getGameById, getMods } from "@/lib/modbase";
+import { revalidatePath } from "next/cache";
+import type { NextRequest } from "next/server";
+import { jsonError, readJson, serverError } from "@/lib/http";
+import { createMod, getGameById, getMods, parseId } from "@/lib/modbase";
+import { validateCreateModInput } from "@/lib/validate";
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const gameIdParam = searchParams.get("gameId");
-  const query = searchParams.get("q") ?? undefined;
+export async function GET(request: NextRequest) {
+  const gameIdParam = request.nextUrl.searchParams.get("gameId");
+  const query = request.nextUrl.searchParams.get("q") ?? undefined;
 
   let gameId: number | undefined;
   if (gameIdParam !== null && gameIdParam !== "") {
-    gameId = Number(gameIdParam);
-    if (!Number.isInteger(gameId) || gameId <= 0) {
-      return NextResponse.json(
-        { error: "gameId must be a positive integer." },
-        { status: 400 }
-      );
+    const parsed = parseId(gameIdParam);
+    if (parsed === null) {
+      return jsonError(400, "gameId must be a positive whole number");
     }
+    gameId = parsed;
   }
 
-  const mods = await getMods({ gameId, query });
-  return NextResponse.json({ mods });
+  try {
+    const mods = await getMods({ gameId, query });
+    return Response.json({ mods });
+  } catch (err) {
+    return serverError(err);
+  }
 }
 
-export async function POST(request: Request) {
-  let body: unknown;
+export async function POST(request: NextRequest) {
+  const parsed = await readJson(request);
+  if (!parsed.ok) return parsed.response;
+
+  const result = validateCreateModInput(parsed.body);
+  if (!result.ok) {
+    return jsonError(422, "Invalid mod submission", result.fields);
+  }
+
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400 }
+    const mod = await createMod(result.data);
+    if (!mod) {
+      return jsonError(404, "Target game not found");
+    }
+
+    const parentGame = await getGameById(mod.gameId);
+    revalidatePath("/");
+    revalidatePath("/games");
+    if (parentGame) {
+      revalidatePath(`/games/${parentGame.slug}`);
+    }
+
+    return Response.json(
+      { mod },
+      {
+        status: 201,
+        headers: { Location: `/api/mods/${mod.id}` },
+      }
     );
+  } catch (err) {
+    return serverError(err);
   }
-
-  if (typeof body !== "object" || body === null) {
-    return NextResponse.json(
-      { error: "Request body must be a JSON object." },
-      { status: 400 }
-    );
-  }
-
-  const { title, description, version, downloadUrl, gameId } = body as Record<
-    string,
-    unknown
-  >;
-
-  if (typeof title !== "string" || title.trim().length < 2) {
-    return NextResponse.json(
-      { error: "Title is required and must be at least 2 characters." },
-      { status: 400 }
-    );
-  }
-
-  if (typeof description !== "string" || description.trim().length < 5) {
-    return NextResponse.json(
-      { error: "Description is required and must be at least 5 characters." },
-      { status: 400 }
-    );
-  }
-
-  if (typeof version !== "string" || version.trim().length === 0) {
-    return NextResponse.json(
-      { error: "Version is required." },
-      { status: 400 }
-    );
-  }
-
-  if (
-    typeof downloadUrl !== "string" ||
-    !/^https?:\/\/.+/.test(downloadUrl.trim())
-  ) {
-    return NextResponse.json(
-      { error: "Download URL must start with http:// or https://." },
-      { status: 400 }
-    );
-  }
-
-  const numericGameId = Number(gameId);
-  if (!Number.isInteger(numericGameId) || numericGameId <= 0) {
-    return NextResponse.json(
-      { error: "A valid target game must be selected." },
-      { status: 400 }
-    );
-  }
-
-  const parentGame = await getGameById(numericGameId);
-  if (!parentGame) {
-    return NextResponse.json(
-      { error: `Game with id ${numericGameId} does not exist.` },
-      { status: 404 }
-    );
-  }
-
-  const mod = await createMod({
-    title,
-    description,
-    version,
-    downloadUrl,
-    gameId: numericGameId,
-  });
-
-  return NextResponse.json({ mod }, { status: 201 });
 }

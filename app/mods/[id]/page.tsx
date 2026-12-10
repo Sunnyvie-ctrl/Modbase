@@ -2,15 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ModActions } from "@/components/mod-actions";
-import { getGameById, getModById } from "@/lib/modbase";
+import { getGameById, getModById, parseId } from "@/lib/modbase";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
 }: PageProps<"/mods/[id]">): Promise<Metadata> {
-  const { id } = await params;
-  const mod = await getModById(id);
+  const id = parseId((await params).id);
+  const mod = id === null ? undefined : await getModById(id);
   if (!mod) return {};
   return {
     title: mod.title,
@@ -21,8 +21,8 @@ export async function generateMetadata({
 export default async function ModDetailPage({
   params,
 }: PageProps<"/mods/[id]">) {
-  const { id } = await params;
-  const mod = await getModById(id);
+  const id = parseId((await params).id);
+  const mod = id === null ? undefined : await getModById(id);
   if (!mod) notFound();
 
   const game = await getGameById(mod.gameId);
