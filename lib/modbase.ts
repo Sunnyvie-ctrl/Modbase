@@ -1,5 +1,7 @@
-import initialGames from "@/data/games.json";
-import initialMods from "@/data/mods.json";
+import "server-only";
+import { cache } from "react";
+import { Prisma, type Mod as ModRow } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
 
 export type Game = {
   id: number;
@@ -15,6 +17,8 @@ export type Mod = {
   description: string;
   version: string;
   downloadUrl: string;
+  downloads: number;
+  createdAt: string;
   gameId: number;
 };
 
@@ -33,133 +37,128 @@ export type UpdateModInput = {
   downloadUrl?: string;
 };
 
-const globalStore = globalThis as typeof globalThis & {
-  __modbaseGames?: Game[];
-  __modbaseMods?: Mod[];
-};
+const LATENCY_MS = Number(process.env.DEMO_LATENCY_MS ?? 0);
 
-function getGamesStore(): Game[] {
-  if (!globalStore.__modbaseGames) {
-    globalStore.__modbaseGames = [...initialGames];
-  }
-  return globalStore.__modbaseGames;
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getModsStore(): Mod[] {
-  if (!globalStore.__modbaseMods) {
-    globalStore.__modbaseMods = [...initialMods];
-  }
-  return globalStore.__modbaseMods;
+function toMod(row: ModRow): Mod {
+  return { ...row, createdAt: row.createdAt.toISOString() };
 }
 
-// Simulates network/database latency so loading states are visible
-async function simulateLatency() {
-  await new Promise((resolve) => setTimeout(resolve, 400));
+function hasCode(err: unknown, code: "P2025" | "P2003"): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === code
+  );
+}
+
+export function parseId(value: string): number | null {
+  return /^[1-9]\d*$/.test(value) ? Number(value) : null;
 }
 
 export async function getGames(): Promise<Game[]> {
-  await simulateLatency();
-  return getGamesStore();
+  await wait(LATENCY_MS);
+  return prisma.game.findMany({ orderBy: { id: "asc" } });
 }
 
-export async function getGameBySlug(slug: string): Promise<Game | undefined> {
-  const all = await getGames();
-  return all.find((game) => game.slug === slug);
-}
+export const getGameBySlug = cache(
+  async (slug: string): Promise<Game | undefined> => {
+    await wait(LATENCY_MS);
+    return (await prisma.game.findUnique({ where: { slug } })) ?? undefined;
+  }
+);
 
-export async function getGameById(id: number): Promise<Game | undefined> {
-  const all = await getGames();
-  return all.find((game) => game.id === id);
-}
+export const getGameById = cache(
+  async (id: number): Promise<Game | undefined> => {
+    await wait(LATENCY_MS);
+    return (await prisma.game.findUnique({ where: { id } })) ?? undefined;
+  }
+);
 
 export async function getMods(filters?: {
   gameId?: number;
   query?: string;
 }): Promise<Mod[]> {
-  await simulateLatency();
-  let result = getModsStore();
+  await wait(LATENCY_MS);
+  const q = filters?.query?.trim();
 
-  if (filters?.gameId !== undefined) {
-    result = result.filter((mod) => mod.gameId === filters.gameId);
-  }
+  const rows = await prisma.mod.findMany({
+    where: {
+      ...(filters?.gameId !== undefined ? { gameId: filters.gameId } : {}),
+      ...(q
+        ? {
+            OR: [
+              { title: { contains: q, mode: "insensitive" } },
+              { description: { contains: q, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: { id: "desc" },
+  });
 
-  if (filters?.query) {
-    const q = filters.query.trim().toLowerCase();
-    if (q.length > 0) {
-      result = result.filter(
-        (mod) =>
-          mod.title.toLowerCase().includes(q) ||
-          mod.description.toLowerCase().includes(q)
-      );
-    }
-  }
-
-  return result;
+  return rows.map(toMod);
 }
 
 export async function getModsByGameId(gameId: number): Promise<Mod[]> {
   return getMods({ gameId });
 }
 
-export async function getModById(id: string): Promise<Mod | undefined> {
-  await simulateLatency();
-  return getModsStore().find((mod) => String(mod.id) === id);
-}
+export const getModById = cache(
+  async (id: number): Promise<Mod | undefined> => {
+    await wait(LATENCY_MS);
+    const row = await prisma.mod.findUnique({ where: { id } });
+    return row ? toMod(row) : undefined;
+  }
+);
 
-export async function createMod(input: CreateModInput): Promise<Mod> {
-  await simulateLatency();
-  const store = getModsStore();
-  const nextId =
-    store.length > 0 ? Math.max(...store.map((mod) => mod.id)) + 1 : 1;
-
-  const newMod: Mod = {
-    id: nextId,
-    title: input.title.trim(),
-    description: input.description.trim(),
-    version: input.version.trim(),
-    downloadUrl: input.downloadUrl.trim(),
-    gameId: input.gameId,
-  };
-
-  store.unshift(newMod);
-  return newMod;
+export async function createMod(
+  input: CreateModInput
+): Promise<Mod | undefined> {
+  try {
+    const row = await prisma.mod.create({ data: input });
+    return toMod(row);
+  } catch (err) {
+    if (hasCode(err, "P2003")) return undefined;
+    throw err;
+  }
 }
 
 export async function updateMod(
-  id: string,
+  id: number,
   input: UpdateModInput
-): Promise<Mod | null> {
-  await simulateLatency();
-  const store = getModsStore();
-  const index = store.findIndex((mod) => String(mod.id) === id);
-  if (index === -1) return null;
-
-  const current = store[index];
-  const updated: Mod = {
-    ...current,
-    title: input.title !== undefined ? input.title.trim() : current.title,
-    description:
-      input.description !== undefined
-        ? input.description.trim()
-        : current.description,
-    version:
-      input.version !== undefined ? input.version.trim() : current.version,
-    downloadUrl:
-      input.downloadUrl !== undefined
-        ? input.downloadUrl.trim()
-        : current.downloadUrl,
-  };
-
-  store[index] = updated;
-  return updated;
+): Promise<Mod | undefined> {
+  try {
+    const row = await prisma.mod.update({ where: { id }, data: input });
+    return toMod(row);
+  } catch (err) {
+    if (hasCode(err, "P2025")) return undefined;
+    throw err;
+  }
 }
 
-export async function deleteMod(id: string): Promise<boolean> {
-  await simulateLatency();
-  const store = getModsStore();
-  const index = store.findIndex((mod) => String(mod.id) === id);
-  if (index === -1) return false;
+export async function incrementModDownloads(
+  id: number
+): Promise<Mod | undefined> {
+  try {
+    const row = await prisma.mod.update({
+      where: { id },
+      data: { downloads: { increment: 1 } },
+    });
+    return toMod(row);
+  } catch (err) {
+    if (hasCode(err, "P2025")) return undefined;
+    throw err;
+  }
+}
 
-  store.splice(index, 1);
-  return true;
+export async function deleteMod(id: number): Promise<boolean> {
+  try {
+    await prisma.mod.delete({ where: { id } });
+    return true;
+  } catch (err) {
+    if (hasCode(err, "P2025")) return false;
+    throw err;
+  }
 }
