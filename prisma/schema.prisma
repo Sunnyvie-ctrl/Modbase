@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Game {
+  id            Int    @id @default(autoincrement())
+  name          String
+  slug          String @unique
+  developer     String
+  coverImageUrl String
+  mods          Mod[]
+}
+
+model Mod {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String
+  version     String
+  downloadUrl String
+  downloads   Int      @default(0)
+  createdAt   DateTime @default(now())
+  gameId      Int
+  game        Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId])
+}
